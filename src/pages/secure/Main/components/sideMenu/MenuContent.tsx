@@ -22,6 +22,7 @@ import {
   LanRounded,
   FileDownloadRounded,
   PlayCircleRounded,
+  CloudUploadRounded,
 } from '@mui/icons-material';
 
 import { useDialogContext } from '@/context/DialogContext';
@@ -146,6 +147,16 @@ export default function MenuContent({ collapsed, onItemClick }: { collapsed: boo
           ),
           path: null,
           action: () => handlers.onExportAASX?.(),
+        },
+        {
+          text: 'publishServer',
+          icon: (
+            <Tooltip title={t('sideMenu.menuContent.toolTips.publishServer')} arrow>
+              <CloudUploadRounded />
+            </Tooltip>
+          ),
+          path: null,
+          action: () => handlers.onPublishServer?.(),
         },
         {
           text: 'addEntity',

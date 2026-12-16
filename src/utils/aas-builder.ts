@@ -239,7 +239,10 @@ export function buildAasEnvironment(
   aasAssetId: string,
   aasDescription: string,
   assetKind: AssetKind,
-  submodels: SubmodelTemplate[]
+  submodels: SubmodelTemplate[],
+  /** The model's own AAS id: kept when it is a global id (urn:/http(s):), so a
+   *  shell imported from a server is published back under the same id. */
+  aasId?: string
 ): IDTAEnvironment {
   const mappedSubmodels: IDTASubmodel[] = submodels.map((sm) => {
     const isStandardId = sm.id.startsWith('urn:') || sm.id.startsWith('https:');
@@ -261,7 +264,9 @@ export function buildAasEnvironment(
 
   const shell: IDTAShell = {
     modelType: 'AssetAdministrationShell',
-    id: `https://aas-studio.local/shells/${aasIdShort || 'default'}`,
+    id: aasId && /^(urn:|https?:)/.test(aasId)
+      ? aasId
+      : `https://aas-studio.local/shells/${aasIdShort || 'default'}`,
     idShort: aasIdShort,
     description: aasDescription ? [{ language: 'en', text: aasDescription }] : undefined,
     assetInformation: {

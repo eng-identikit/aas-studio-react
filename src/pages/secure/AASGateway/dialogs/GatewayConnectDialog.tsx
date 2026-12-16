@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Box,
@@ -40,7 +40,7 @@ interface GatewayConnectDialogProps {
 
 export default function GatewayConnectDialog({ open, onClose, onConnected }: GatewayConnectDialogProps) {
   const { t } = useTranslation();
-  const { ping } = useAASRemote();
+  const { ping, defaults } = useAASRemote();
 
   const [baseUrl, setBaseUrl] = useState('');
   const [authType, setAuthType] = useState<AuthType>('none');
@@ -49,6 +49,18 @@ export default function GatewayConnectDialog({ open, onClose, onConnected }: Gat
   const [password, setPassword] = useState('');
   const [pinging, setPinging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Preselect the AAS Studio Server of this deployment, if any.
+  useEffect(() => {
+    if (!open || baseUrl) return;
+    let cancelled = false;
+    defaults().then(res => {
+      const url = res.statusCode === 200 ? res.data?.studioServer?.baseUrl : undefined;
+      if (!cancelled && url) setBaseUrl(prev => prev || url);
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const buildAuth = (): RemoteAuth => {
     if (authType === 'bearer') return { type: 'bearer', token };

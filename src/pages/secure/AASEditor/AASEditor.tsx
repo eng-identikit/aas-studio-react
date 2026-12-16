@@ -63,6 +63,7 @@ import AddSubmodelDialog from './dialogs/AddSubmodelDialog';
 import AddEntityDialog from './dialogs/AddEntityDialog';
 import CommitDialog from './dialogs/CommitDialog';
 import ConfirmExportDialog from './dialogs/ConfirmExportDialog';
+import PublishServerDialog from './dialogs/PublishServerDialog';
 import ElementFormDialog from './dialogs/ElementFormDialog';
 import type { CommitStatus } from '@/hooks/useAASVersioning';
 import { buildAasEnvironment } from '@/utils/aas-builder';
@@ -841,6 +842,7 @@ export default function AASEditor() {
   const [showAddEntityDialog, setShowAddEntityDialog] = useState(false);
   const [showCommitDialog, setShowCommitDialog] = useState(false);
   const [showExportDialog, setShowExportDialog] = useState(false);
+  const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
   const [validationExpanded, setValidationExpanded] = useState(false);
   const [editingSmIdx, setEditingSmIdx] = useState<Set<number>>(new Set());
@@ -926,6 +928,12 @@ export default function AASEditor() {
     }
   }, [aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind, submodels]);
 
+  // Publish target uses the model's global AAS id (pulled models carry it as "remote-<id>").
+  const buildPublishEnvironment = useCallback(() => buildAasEnvironment(
+    aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels,
+    currentModel?.id?.replace(/^remote-/, ''),
+  ), [aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind, currentModel?.id, submodels]);
+
   const handleExport = useCallback(async () => {
     const env = buildAasEnvironment(aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels);
     // Real AASX (OPC package), not a bare JSON dump.
@@ -949,6 +957,7 @@ export default function AASEditor() {
       onAddSubmodel: () => setShowAddDialog(true),
       onAddEntity: () => setShowAddEntityDialog(true),
       onExportAASX: () => setShowExportDialog(true),
+      onPublishServer: () => setShowPublishDialog(true),
     });
     return () => setHandlers({});
   }, [setHandlers]);
@@ -1489,6 +1498,11 @@ export default function AASEditor() {
         fileName={`${aasIdShort || 'aas'}.aasx`}
         onClose={() => setShowExportDialog(false)}
         onConfirm={() => { handleExport(); setShowExportDialog(false); }}
+      />
+      <PublishServerDialog
+        open={showPublishDialog}
+        onClose={() => setShowPublishDialog(false)}
+        buildEnvironment={buildPublishEnvironment}
       />
 
 

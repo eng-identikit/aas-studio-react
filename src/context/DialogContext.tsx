@@ -10,6 +10,7 @@ interface DialogHandlers {
   onAddSubmodel?: () => void;
   onAddEntity?: () => void;
   onExportAASX?: () => void;
+  onPublishServer?: () => void;
   // AAS Lifecycle
   onExportChangelog?: () => void;
   // AAS Server

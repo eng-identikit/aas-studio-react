@@ -9,6 +9,7 @@ import {
   Divider,
   Fade,
   FormControl,
+  IconButton,
   LinearProgress,
   MenuItem,
   Paper,
@@ -16,6 +17,7 @@ import {
   Stack,
   Tab,
   Tabs,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -40,7 +42,7 @@ import {
 } from '@/context/AASContext';
 import { useDialogContext } from '@/context/DialogContext';
 import { buildAasEnvironment, pyLiteral } from './aasEnvironment';
-import { useAASRunner, type RunnerStatus } from '@/hooks/useAASRunner';
+import { runnerServerName, useAASRunner, type RunnerLimits, type RunnerServer } from '@/hooks/useAASRunner';
 
 // ═══════════════════════
 // GENERATION STEPS
@@ -764,43 +766,73 @@ export default function AASServer() {
   }, [panelWidth]);
 
   // ── Runtime debug (via aas-studio-api → aas-server-runner) ──
+  // Every model runs as its own debug server (name = model idShort): running
+  // another model does not stop this one, redeploying keeps the same URL.
   const runner = useAASRunner();
-  const [runnerStatus, setRunnerStatus] = useState<RunnerStatus | null>(null);
+  const [servers, setServers] = useState<RunnerServer[]>([]);
+  const [runnerLimits, setRunnerLimits] = useState<RunnerLimits | null>(null);
   const [runnerReachable, setRunnerReachable] = useState<boolean | null>(null);
-  const [runnerBusy, setRunnerBusy] = useState<'start' | 'stop' | null>(null);
+  const [runnerBusy, setRunnerBusy] = useState<string | null>(null);
   const [runnerError, setRunnerError] = useState('');
   const [runLogs, setRunLogs] = useState<string[]>([]);
   const [showLogs, setShowLogs] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const logsEndRef = useRef<HTMLDivElement | null>(null);
 
-  const isRunning = runnerStatus?.running === true;
-  const debugUrl = runnerStatus?.debugUrl ?? 'http://localhost:6789';
+  const serverName = runnerServerName(currentModel?.idShort);
+  const currentServer = servers.find(s => s.name === serverName) ?? null;
+  const isRunning = currentServer !== null;
+  const debugUrl = currentServer?.debugUrl ?? '';
+  const currentServerId = currentServer?.id ?? null;
+
+  const refreshServers = useCallback(async () => {
+    const res = await runner.list();
+    if (res.status === 'Success' && res.data) {
+      setRunnerReachable(true);
+      setServers(res.data);
+      return res.data;
+    }
+    if (res.statusCode === 503) setRunnerReachable(false);
+    return null;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let cancelled = false;
+    runner.limits().then(res => {
+      if (!cancelled && res.status === 'Success' && res.data) setRunnerLimits(res.data);
+    });
     const tick = async () => {
-      const res = await runner.status();
-      if (cancelled) return;
-      if (res.status === 'Success' && res.data) {
-        setRunnerReachable(true);
-        setRunnerStatus(res.data);
-        if (res.data.running && showLogs) {
-          const lg = await runner.logs(150);
-          if (!cancelled && lg.status === 'Success' && lg.data) setRunLogs(lg.data.lines);
-        }
-      } else {
-        setRunnerReachable(false);
-        setRunnerStatus(null);
+      const list = await refreshServers();
+      if (cancelled || !list) return;
+      const mine = list.find(s => s.name === serverName);
+      if (mine && showLogs) {
+        const lg = await runner.logs(mine.id, 150);
+        if (!cancelled && lg.status === 'Success' && lg.data) setRunLogs(lg.data.lines);
       }
     };
     tick();
     const id = setInterval(tick, 3000);
     return () => { cancelled = true; clearInterval(id); };
-  }, [showLogs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showLogs, serverName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setRunLogs([]);
+  }, [serverName]);
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ block: 'end' });
   }, [runLogs]);
+
+  const runnerFailure = (res: { statusCode: number; message?: string }, fallback: string) => {
+    if (res.statusCode === 503) {
+      setRunnerReachable(false);
+      setRunnerError(res.message || t('server.runnerUnreachable'));
+    } else if (res.statusCode === 429) {
+      setRunnerError(t('server.errQuota', { max: runnerLimits?.maxPerOwner ?? '?' }));
+    } else {
+      setRunnerError(res.message || fallback);
+    }
+  };
 
   const handleRunServer = useCallback(async () => {
     if (!currentModel) return;
@@ -813,31 +845,36 @@ export default function AASServer() {
       currentModel.assetKind,
       currentModel.submodels,
     );
-    const res = await runner.start(env);
+    const res = await runner.deploy(runnerServerName(currentModel.idShort), env);
     if (res.status === 'Success' && res.data) {
-      setRunnerStatus(res.data);
       setRunnerReachable(true);
       setShowLogs(true);
-    } else if (res.statusCode === 503) {
-      setRunnerReachable(false);
-      setRunnerError(res.message || t('server.runnerUnreachable'));
+      await refreshServers();
     } else {
-      setRunnerError(res.message || t('server.errStart'));
+      runnerFailure(res, t('server.errStart'));
     }
     setRunnerBusy(null);
-  }, [currentModel, currentVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentModel, currentVersion, runnerLimits]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleStopServer = useCallback(async () => {
-    setRunnerBusy('stop');
+  const handleStopServer = useCallback(async (id: string | null) => {
+    if (!id) return;
+    setRunnerBusy(id);
     setRunnerError('');
-    const res = await runner.stop();
-    if (res.status === 'Success' && res.data) {
-      setRunnerStatus(res.data);
+    const res = await runner.stop(id);
+    if (res.status === 'Success') {
+      setServers(prev => prev.filter(s => s.id !== id));
+      await refreshServers();
     } else {
-      setRunnerError(res.message || t('server.errStop'));
+      runnerFailure(res, t('server.errStop'));
     }
     setRunnerBusy(null);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runnerLimits]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const copyUrl = async (url: string) => {
+    await navigator.clipboard.writeText(url);
+    setCopiedUrl(url);
+    setTimeout(() => setCopiedUrl(null), 1500);
+  };
 
   const runGeneration = () => {
     setGenerating(true);
@@ -1031,8 +1068,8 @@ export default function AASServer() {
             {isRunning && (
               <Button
                 variant="contained"
-                startIcon={runnerBusy === 'stop' ? <CircularProgress size={14} color="inherit" /> : <StopRounded />}
-                onClick={handleStopServer}
+                startIcon={runnerBusy === currentServerId ? <CircularProgress size={14} color="inherit" /> : <StopRounded />}
+                onClick={() => handleStopServer(currentServerId)}
                 disabled={runnerBusy !== null}
                 sx={{
                   flexShrink: 0,
@@ -1056,7 +1093,7 @@ export default function AASServer() {
                   },
                 }}
               >
-                {runnerBusy === 'stop' ? t('server.stopping') : t('server.stop')}
+                {runnerBusy === currentServerId ? t('server.stopping') : t('server.stop')}
               </Button>
             )}
           </Stack>
@@ -1106,11 +1143,11 @@ export default function AASServer() {
               </Typography>
             ) : isRunning ? (
               <Typography variant="caption" fontFamily="monospace" color="success.main" noWrap sx={{ flex: 1, minWidth: 0 }}>
-                :{runnerStatus?.port} · up {fmtUptime(runnerStatus?.uptimeSeconds ?? 0)}
+                {t('server.upFor', { uptime: fmtUptime(currentServer?.uptimeSeconds ?? 0), requests: currentServer?.requests ?? 0 })}
               </Typography>
             ) : (
               <Typography variant="caption" fontFamily="monospace" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }}>
-                {t('server.port')}
+                {t('server.notRunning')}
               </Typography>
             )}
 
@@ -1141,6 +1178,19 @@ export default function AASServer() {
               </Stack>
             )}
           </Stack>
+
+          {isRunning && (
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 0.25 }}>
+              <Typography variant="caption" fontFamily="monospace" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }} title={debugUrl}>
+                {debugUrl}
+              </Typography>
+              <Tooltip title={copiedUrl === debugUrl ? t('server.copied') : t('server.copyUrl')}>
+                <IconButton size="small" onClick={() => copyUrl(debugUrl)} aria-label={t('server.copyUrl')}>
+                  {copiedUrl === debugUrl ? <CheckCircleRounded sx={{ fontSize: 14 }} color="success" /> : <ContentCopyRounded sx={{ fontSize: 14 }} />}
+                </IconButton>
+              </Tooltip>
+            </Stack>
+          )}
 
           {runnerError && (
             <Typography variant="caption" color="error.main">
@@ -1176,8 +1226,67 @@ export default function AASServer() {
               <div ref={logsEndRef} />
             </Box>
           </Collapse>
-        </Stack>
 
+          {servers.length > 0 && (
+            <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+              <Stack direction="row" alignItems="center" justifyContent="space-between" mb={0.5}>
+                <Typography variant="overline" color="text.disabled">
+                  {t('server.runningServers')}
+                </Typography>
+                <Typography variant="caption" fontFamily="monospace" color="text.disabled">
+                  {runnerLimits ? `${servers.length}/${runnerLimits.maxPerOwner}` : servers.length}
+                </Typography>
+              </Stack>
+              <Stack spacing={0.5}>
+                {servers.map(s => (
+                  <Stack
+                    key={s.id}
+                    direction="row"
+                    alignItems="center"
+                    spacing={0.75}
+                    sx={{
+                      px: 0.75, py: 0.5, borderRadius: 1.5,
+                      bgcolor: s.name === serverName ? 'action.selected' : 'transparent',
+                    }}
+                  >
+                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'success.main', flexShrink: 0 }} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography variant="caption" fontWeight={700} fontFamily="monospace" noWrap display="block">
+                        {s.name}
+                      </Typography>
+                      <Typography variant="caption" fontFamily="monospace" color="text.disabled" noWrap display="block" sx={{ fontSize: 9.5 }} title={s.debugUrl}>
+                        {fmtUptime(s.uptimeSeconds)} · {t('server.requests', { count: s.requests })}
+                      </Typography>
+                    </Box>
+                    <Tooltip title={copiedUrl === s.debugUrl ? t('server.copied') : t('server.copyUrl')}>
+                      <IconButton size="small" onClick={() => copyUrl(s.debugUrl)} aria-label={t('server.copyUrl')}>
+                        {copiedUrl === s.debugUrl ? <CheckCircleRounded sx={{ fontSize: 14 }} color="success" /> : <ContentCopyRounded sx={{ fontSize: 14 }} />}
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title={t('server.stop')}>
+                      <span>
+                        <IconButton
+                          size="small"
+                          color="error"
+                          onClick={() => handleStopServer(s.id)}
+                          disabled={runnerBusy !== null}
+                          aria-label={t('server.stopNamed', { name: s.name })}
+                        >
+                          {runnerBusy === s.id ? <CircularProgress size={12} color="inherit" /> : <StopRounded sx={{ fontSize: 16 }} />}
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  </Stack>
+                ))}
+              </Stack>
+              {runnerLimits && runnerLimits.idleTtlMinutes > 0 && (
+                <Typography variant="caption" color="text.disabled" display="block" mt={0.75} sx={{ fontSize: 9.5 }}>
+                  {t('server.idleHint', { minutes: runnerLimits.idleTtlMinutes })}
+                </Typography>
+              )}
+            </Paper>
+          )}
+        </Stack>
         <Divider />
 
         <Button

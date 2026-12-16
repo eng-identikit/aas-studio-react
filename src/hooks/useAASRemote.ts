@@ -36,6 +36,29 @@ export interface PullResult {
   failed: { id: string; statusCode: number }[];
 }
 
+export interface StudioServerDefaults {
+  /** URL the API reaches (in-cluster); use it as baseUrl for proxy calls. */
+  baseUrl: string;
+  /** URL external clients (aas-updater, UDC, browsers) should use. */
+  publicUrl: string;
+  writeProtected: boolean;
+}
+
+export interface PushEntry {
+  kind: 'AssetAdministrationShell' | 'Submodel' | 'ConceptDescription';
+  id: string;
+  idShort?: string;
+  statusCode?: number;
+  message?: string;
+}
+
+export interface PushReport {
+  created: PushEntry[];
+  updated: PushEntry[];
+  failed: PushEntry[];
+  valuesPreserved: number;
+}
+
 // ── Hook ───────────────────────────────────────────────────────────────────
 
 export const useAASRemote = () => {
@@ -64,5 +87,17 @@ export const useAASRemote = () => {
   const pull = (baseUrl: string, auth?: RemoteAuth, shellId?: string) =>
     api.post<PullResult>(`${BASE}/pull`, { baseUrl, auth, shellId });
 
-  return { ping, listShells, listSubmodels, pull };
+  /** The AAS Studio Server this deployment ships with (null when not configured). */
+  const defaults = () =>
+    api.get<{ studioServer: StudioServerDefaults | null }>(`${BASE}/defaults`);
+
+  /**
+   * Publish a standard AAS environment (upsert CDs → submodels → shells).
+   * With preserveValues, values the model leaves empty keep their live value.
+   * statusCode 207 ⇒ partial success, 502 ⇒ nothing published (report in data.data).
+   */
+  const push = (baseUrl: string, environment: unknown, auth?: RemoteAuth, preserveValues = true) =>
+    api.post<PushReport>(`${BASE}/push`, { baseUrl, auth, environment, preserveValues });
+
+  return { ping, listShells, listSubmodels, pull, defaults, push };
 };
