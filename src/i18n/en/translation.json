@@ -224,7 +224,15 @@
     "changesCount_one": "{{count}} change",
     "changesCount_other": "{{count}} changes"
   },
+  "importExists": {
+    "title": "Model already open",
+    "text": "A working copy of “{{name}}” already exists.",
+    "dirty": "It has uncommitted changes: replacing it discards them.",
+    "replace": "Replace working copy",
+    "open": "Open existing"
+  },
   "editor": {
+    "storageFull": "Working copy not saved in this browser (storage full). Commit now to keep your changes.",
     "valuePlaceholder": "value ({{type}})…",
     "childValuePlaceholder": "value…",
     "textPlaceholder": "text ({{lang}})…",

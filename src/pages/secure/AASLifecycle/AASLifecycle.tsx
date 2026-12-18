@@ -478,12 +478,7 @@ export default function AASLifecycle() {
               documentId={currentModel.documentId ?? null}
               commitId={diffTarget.commitId}
               commitLabel={diffTarget.label}
-              current={{
-                idShort: currentModel.idShort,
-                assetId: currentModel.assetId,
-                description: currentModel.description,
-                submodels: currentModel.submodels,
-              }}
+              current={currentModel}
             />
           )}
         </Box>

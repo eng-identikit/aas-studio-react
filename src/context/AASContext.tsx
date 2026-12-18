@@ -1,6 +1,10 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { useApiWrapper } from '@/api/apiWrapper';
 import { useSessionContext } from '@/context/SessionContext';
+import { useTranslation } from 'react-i18next';
+import i18next from 'i18next';
+import { enqueueSnackbar } from 'notistack';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle } from '@mui/material';
 import { checkSubmodelAgainstTemplate, findTemplate } from '@/utils/template-registry';
 
 // ═══════════════════════════════════
@@ -258,7 +262,16 @@ export const SM_CATALOG: SubmodelTemplate[] = [
 // API → MODEL MAPPER
 // ═══════════════════════════════════
 
-export function mapDocumentToModel(doc: any, submodels: SubmodelTemplate[] = []): AASModel {
+const SNAPSHOT_KEYS = ['submodels', 'idShort', 'assetId', 'description', 'assetKind', 'raw', 'conceptDescriptions'] as const;
+
+/** Model fields a commit snapshot carries. Older snapshots lack some: callers fall back. */
+export const snapshotOf = (src: unknown): Partial<AASModel> => {
+  const o = (src ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(SNAPSHOT_KEYS.filter(k => o[k] != null).map(k => [k, o[k]]));
+};
+
+/** Document row + HEAD snapshot → model; the row holds only the header as first created. */
+export function mapDocumentToModel(doc: any, content: unknown = null): AASModel {
   const head = doc.head;
   return {
     id: doc.aas_id,
@@ -283,7 +296,8 @@ export function mapDocumentToModel(doc: any, submodels: SubmodelTemplate[] = [])
         desc: d.description ?? '',
       })),
     }] : [],
-    submodels,
+    submodels: [],
+    ...snapshotOf(content),
   };
 }
 
@@ -462,6 +476,7 @@ interface AASContextType {
 const AASContext = createContext<AASContextType | null>(null);
 
 export function AASProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   const api = useApiWrapper();
   const { operator } = useSessionContext();
   // useApiWrapper returns a fresh object every render; route calls through a ref
@@ -487,13 +502,24 @@ export function AASProvider({ children }: { children: ReactNode }) {
   // Serializing every model on every keystroke froze typing on large AAS trees;
   // debounce the write and flush on unload / unmount so nothing is lost.
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const storageFailed = useRef(false);
+  // Storage full (QuotaExceededError): the in-memory copy is intact, warn once per failure streak.
+  const saveModels = useCallback((models: AASModel[]) => {
+    try {
+      localStorage.setItem('aas_studio_models', JSON.stringify(models));
+      storageFailed.current = false;
+    } catch {
+      if (!storageFailed.current) enqueueSnackbar(i18next.t('editor.storageFull'), { variant: 'error', persist: true });
+      storageFailed.current = true;
+    }
+  }, []);
   const persistNow = useCallback(() => {
     if (persistTimer.current) {
       clearTimeout(persistTimer.current);
       persistTimer.current = null;
     }
-    localStorage.setItem('aas_studio_models', JSON.stringify(availableModelsRef.current));
-  }, []);
+    saveModels(availableModelsRef.current);
+  }, [saveModels]);
   useEffect(() => {
     availableModelsRef.current = availableModels;
     if (!loading) {
@@ -524,14 +550,12 @@ export function AASProvider({ children }: { children: ReactNode }) {
 
       const serverModels = await Promise.all(
         documents.map(async (doc) => {
-          let submodels: SubmodelTemplate[] = [];
+          let content: unknown = null;
           try {
-            const ckRes = await apiRef.current.get<{ content: { submodels?: SubmodelTemplate[] } | null }>(
-              `/v1/aas/${doc.document_id}/checkout`
-            );
-            submodels = ckRes.data?.content?.submodels ?? [];
+            const ckRes = await apiRef.current.get<{ content: unknown }>(`/v1/aas/${doc.document_id}/checkout`);
+            content = ckRes.data?.content ?? null;
           } catch { /* snapshot missing — show empty submodels */ }
-          return mapDocumentToModel(doc, submodels);
+          return mapDocumentToModel(doc, content);
         })
       );
 
@@ -557,13 +581,13 @@ export function AASProvider({ children }: { children: ReactNode }) {
       if (merged.length > 0) {
         setSelectedModelId(prevId => merged.find(m => m.id === prevId) ? prevId : merged[0].id);
       }
-      localStorage.setItem('aas_studio_models', JSON.stringify(merged));
+      saveModels(merged);
     } catch {
       // API unreachable — keep whatever is in localStorage (already in state)
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [saveModels]);
 
   // Load the list only once the session is authenticated. AASProvider mounts at
   // the app root (above the login flow), so firing on bare mount could hit /v1/aas
@@ -758,15 +782,28 @@ export function AASProvider({ children }: { children: ReactNode }) {
     }
   }, [selectedModelId]);
 
+  // Same id already loaded: ask (open it, or replace the working copy keeping its documentId so
+  // the next commit goes to the same document instead of failing on the unique aas_id).
+  const [pendingImport, setPendingImport] = useState<AASModel | null>(null);
+  const lastPending = useRef<AASModel | null>(null);
+  lastPending.current = pendingImport ?? lastPending.current; // keeps the text during the close animation
+  const pendingExisting = availableModels.find(m => m.id === lastPending.current?.id);
   const importAas = useCallback((model: AASModel) => {
     const imported = { ...model, isImported: true };
-    setAvailableModels(prev => {
-      const exists = prev.find(m => m.id === imported.id);
-      if (exists) return prev.map(m => m.id === imported.id ? imported : m);
-      return [...prev, imported];
-    });
-    setSelectedModelId(imported.id);
+    if (availableModelsRef.current.some(m => m.id === imported.id)) setPendingImport(imported);
+    else {
+      setAvailableModels(prev => [...prev, imported]);
+      setSelectedModelId(imported.id);
+    }
   }, []);
+  const resolveImport = (replace: boolean) => {
+    if (!pendingImport) return;
+    if (replace) setAvailableModels(prev => prev.some(m => m.id === pendingImport.id)
+      ? prev.map(m => m.id === pendingImport.id ? { ...pendingImport, documentId: m.documentId, versions: m.versions } : m)
+      : [...prev, pendingImport]);
+    setSelectedModelId(pendingImport.id);
+    setPendingImport(null);
+  };
 
   const value = useMemo(() => ({
     selectedModelId,
@@ -802,6 +839,19 @@ export function AASProvider({ children }: { children: ReactNode }) {
   return (
     <AASContext.Provider value={value}>
       {children}
+      <Dialog open={!!pendingImport} onClose={() => resolveImport(false)}>
+        <DialogTitle>{t('importExists.title')}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>{t('importExists.text', { name: lastPending.current?.idShort })}</DialogContentText>
+          {pendingExisting?.dirty && <Alert severity="warning" sx={{ mt: 2 }}>{t('importExists.dirty')}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button color={pendingExisting?.dirty ? 'warning' : 'primary'} onClick={() => resolveImport(true)}>
+            {t('importExists.replace')}
+          </Button>
+          <Button variant="contained" autoFocus onClick={() => resolveImport(false)}>{t('importExists.open')}</Button>
+        </DialogActions>
+      </Dialog>
     </AASContext.Provider>
   );
 }

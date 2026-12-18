@@ -224,7 +224,15 @@
     "changesCount_one": "{{count}} modifica",
     "changesCount_other": "{{count}} modifiche"
   },
+  "importExists": {
+    "title": "Modello già aperto",
+    "text": "Esiste già una copia di lavoro di “{{name}}”.",
+    "dirty": "Ha modifiche non salvate: sostituendola andranno perse.",
+    "replace": "Sostituisci copia di lavoro",
+    "open": "Apri esistente"
+  },
   "editor": {
+    "storageFull": "Copia di lavoro non salvata nel browser (spazio esaurito). Esegui subito un commit per non perdere le modifiche.",
     "valuePlaceholder": "valore ({{type}})…",
     "childValuePlaceholder": "valore…",
     "textPlaceholder": "testo ({{lang}})…",

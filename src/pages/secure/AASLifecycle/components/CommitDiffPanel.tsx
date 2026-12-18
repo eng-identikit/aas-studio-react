@@ -32,7 +32,7 @@ import {
 
 import { useAASVersioning } from '@/hooks/useAASVersioning';
 import { useCustomSnackbar } from '@/context/SnackbarContext';
-import type { SubmodelTemplate } from '@/context/AASContext';
+import { snapshotOf, type SubmodelTemplate } from '@/context/AASContext';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -78,7 +78,8 @@ interface CommitDiffPanelProps {
 
 // ── Diff model builders ───────────────────────────────────────────────────────
 
-const fmt = (v: unknown) => (v === undefined ? '' : JSON.stringify(v, null, 2));
+// `raw` is the imported JSON kept for lossless export, not something the user edits or reviews.
+const fmt = (v: unknown) => (v === undefined ? '' : JSON.stringify(v, (k, x) => (k === 'raw' ? undefined : x), 2));
 
 function statusOf(oldText: string, newText: string): FileStatus {
   if (!oldText && newText) return 'added';
@@ -181,6 +182,7 @@ function applyRestore(current: CurrentContent, groups: DiffGroup[], selected: Se
   const metaOld = groups.find(g => g.key === '__meta__')?.files[0]?.oldVal;
   const useOldMeta = selected.has('__meta__') && metaOld;
   const out = {
+    ...snapshotOf(current),
     idShort: useOldMeta ? metaOld.idShort : current.idShort,
     assetId: useOldMeta ? metaOld.assetId : current.assetId,
     description: useOldMeta ? (metaOld.description ?? '') : current.description,

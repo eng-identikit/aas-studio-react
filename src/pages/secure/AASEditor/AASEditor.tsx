@@ -53,7 +53,7 @@ import {
 import VersionHistoryDrawer from './components/VersionHistoryDrawer';
 import GraphView from './components/GraphView';
 
-import { useAASContext, XsdValueType, AASModel, SubmodelTemplate, SubmodelElement, SubmodelElementChild, ElementType, validateAAS, ValidationResult, ValidationFinding } from '@/context/AASContext';
+import { useAASContext, XsdValueType, AASModel, SubmodelTemplate, SubmodelElement, SubmodelElementChild, ElementType, validateAAS, ValidationResult, ValidationFinding, snapshotOf } from '@/context/AASContext';
 import { useDialogContext } from '@/context/DialogContext';
 import { useAASVersioning } from '@/hooks/useAASVersioning';
 import { useCustomSnackbar } from '@/context/SnackbarContext';
@@ -986,7 +986,7 @@ export default function AASEditor() {
     setIsSaving(true);
     setShowCommitDialog(false);
     try {
-      const content = { submodels, idShort: aasIdShort, assetId: aasAssetId, description: aasDescription };
+      const content = snapshotOf(currentModel);
 
       if (!currentModel.documentId) {
         const res = await createDocument({
@@ -1031,7 +1031,7 @@ export default function AASEditor() {
     } finally {
       setIsSaving(false);
     }
-  }, [aasIdShort, aasAssetId, aasDescription, submodels, currentModel, createDocument, commitSubmodel, refreshModels, showSnackbar, t]);
+  }, [aasIdShort, aasAssetId, aasDescription, currentModel, createDocument, commitSubmodel, refreshModels, showSnackbar, t]);
 
   // Empty state: no AAS model yet (fresh DB / nothing imported). Placed after
   // ALL hooks so the hook order never changes between renders; the "Nuova
@@ -1660,13 +1660,7 @@ export default function AASEditor() {
         onOpenCommitDialog={() => setShowCommitDialog(true)}
         onDocumentCreated={(id) => updateCurrentModel({ documentId: id })}
         onCheckoutContent={(content) => {
-          // Load a past snapshot into the working copy. Restore every field the
-          // snapshot carries (saved in handleSaveToServer), not just submodels.
-          const patch: Partial<AASModel> = {};
-          if (Array.isArray(content?.submodels)) patch.submodels = content.submodels;
-          if (typeof content?.idShort === 'string') patch.idShort = content.idShort;
-          if (typeof content?.assetId === 'string') patch.assetId = content.assetId;
-          if (typeof content?.description === 'string') patch.description = content.description;
+          const patch = snapshotOf(content);
           if (Object.keys(patch).length > 0) updateCurrentModel(patch);
         }}
       />
