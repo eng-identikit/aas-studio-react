@@ -69,6 +69,8 @@ export interface AASModel {
   documentId?: number;
   /** Local working copy has uncommitted edits — must survive a server refresh. */
   dirty?: boolean;
+  /** Original JSON from import; the builder writes back everything not edited. */
+  raw?: Record<string, unknown>;
 }
 
 /** IDTA qualifier — `SMT/Cardinality` (One, ZeroToOne, …) drives `required`. */
@@ -107,6 +109,8 @@ export interface SubmodelElement {
   /** EU regulation article reference (e.g. "EU 2023/1542, Annex XIII"). */
   legalRef?: string;
   children?: SubmodelElement[];               // SEC | SEL
+  /** Original JSON from import, without child elements (they carry their own). */
+  raw?: Record<string, unknown>;
 }
 
 /** Children share the full element shape (nested structures are recursive). */
@@ -119,6 +123,8 @@ export interface SubmodelTemplate {
   description: string;
   category: string;
   elements: SubmodelElement[];
+  /** Original JSON from import, without submodelElements. */
+  raw?: Record<string, unknown>;
 }
 
 export interface ValidationFinding {

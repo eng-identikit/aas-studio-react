@@ -1,4 +1,5 @@
-import { SubmodelTemplate, AssetKind, SubmodelElement, ElementQualifier } from '@/context/AASContext';
+import { SubmodelTemplate, AssetKind, SubmodelElement, ElementQualifier, AASModel } from '@/context/AASContext';
+import { isElementArray, mapElement, mapEnvironmentToModel, mapSubmodel, type Json } from '@/utils/aas-mapper';
 
 export interface IDTAReference {
   type: string;
@@ -100,7 +101,46 @@ function buildOperationVars(els: SubmodelElement[] | undefined): unknown[] | und
   return els.map((e) => ({ value: mapSubmodelElement(e) }));
 }
 
+const OWNED_FIELDS = ['idShort', 'semanticId', 'description', 'qualifiers', 'valueType', 'value', 'contentType',
+  'min', 'max', 'first', 'second', 'entityType', 'globalAssetId', 'direction', 'state', 'messageTopic', 'observed'];
+
+/** Unchanged languages keep their entry, edited ones get the new text, emptied ones go, new ones are appended. */
+function mergeLangs(list: Json[], value: Json): Json[] | undefined {
+  const filled = (l: unknown) => String(value[String(l)] ?? '').trim() !== '';
+  const out = list.flatMap((e) =>
+    value[String(e.language)] === e.text ? [e] : filled(e.language) ? [{ ...e, text: value[String(e.language)] }] : []);
+  for (const l of Object.keys(value)) if (filled(l) && !list.some((e) => e.language === l)) out.push({ language: l, text: value[l] });
+  return out.length ? out : undefined;
+}
+
+/**
+ * Lossless build: start from the imported JSON. A field whose internal value still equals what the
+ * mapper extracts from `raw` (`orig`) keeps raw's form; child element arrays come from the rebuilt children.
+ */
+function mergeRaw<T>(raw: Json, fresh: T, now: object, orig: object, fields: string[]): T {
+  const out = structuredClone(raw), f = fresh as Json, n = now as Json, o = orig as Json;
+  const put = (k: string, v: unknown) => { if (v === undefined) delete out[k]; else out[k] = v; };
+  for (const k of fields) {
+    if (JSON.stringify(n[k]) === JSON.stringify(o[k])) continue;
+    if (k === 'description') {
+      // The editor holds only the first described language.
+      const list = (raw.description ?? []) as Json[];
+      const lang = String(list.find((d) => 'text' in d)?.language ?? 'en');
+      put(k, mergeLangs(list, { ...Object.fromEntries(list.map((d) => [d.language, d.text])), [lang]: n.description ?? '' }));
+    } else if (k === 'value' && n.value && typeof n.value === 'object') put(k, mergeLangs((raw.value ?? []) as Json[], n.value as Json));
+    else put(k, f[k]);
+  }
+  for (const [k, v] of Object.entries(f)) if (isElementArray(v)) out[k] = v;
+  return out as T;
+}
+
 function mapSubmodelElement(el: SubmodelElement): IDTASubmodelElement {
+  const fresh = buildElement(el);
+  // No raw (created in Studio, old data) or type changed in the form: build as before.
+  return el.raw?.modelType === el.type ? mergeRaw(el.raw, fresh, el, mapElement(el.raw), OWNED_FIELDS) : fresh;
+}
+
+function buildElement(el: SubmodelElement): IDTASubmodelElement {
   const base: Partial<IDTASubmodelElement> = {
     idShort: el.idShort,
     semanticId: el.semanticId ? buildReference(el.semanticId) : undefined,
@@ -234,6 +274,21 @@ function mapSubmodelElement(el: SubmodelElement): IDTASubmodelElement {
   }
 }
 
+/** Submodel references keep their original form and order: removed ones dropped, new ones appended. */
+function mergeShell(raw: Json, fresh: IDTAShell, now: Pick<AASModel, 'idShort' | 'description' | 'assetId' | 'assetKind'>): IDTAShell {
+  const orig = mapEnvironmentToModel({ shell: raw, submodels: [] });
+  const out = mergeRaw(raw, fresh, now, orig, ['idShort', 'description']) as unknown as Json;
+  const info = (out.assetInformation ??= {}) as Json;
+  if (now.assetId !== orig.assetId) info.globalAssetId = fresh.assetInformation.globalAssetId;
+  if (now.assetKind !== orig.assetKind) info.assetKind = fresh.assetInformation.assetKind;
+  const rawRefs = (raw.submodels ?? []) as IDTAReference[];
+  const rawIds = rawRefs.map((r) => r.keys.at(-1)?.value);
+  const ids = fresh.submodels?.map((r) => r.keys[0].value) ?? [];
+  const refs = [...rawRefs.filter((_, i) => ids.includes(rawIds[i] ?? '')), ...(fresh.submodels ?? []).filter((r) => !rawIds.includes(r.keys[0].value))];
+  if (refs.length) out.submodels = refs; else delete out.submodels;
+  return out as unknown as IDTAShell;
+}
+
 export function buildAasEnvironment(
   aasIdShort: string,
   aasAssetId: string,
@@ -242,12 +297,13 @@ export function buildAasEnvironment(
   submodels: SubmodelTemplate[],
   /** The model's own AAS id: kept when it is a global id (urn:/http(s):), so a
    *  shell imported from a server is published back under the same id. */
-  aasId?: string
+  aasId?: string,
+  shellRaw?: Json
 ): IDTAEnvironment {
   const mappedSubmodels: IDTASubmodel[] = submodels.map((sm) => {
     const isStandardId = sm.id.startsWith('urn:') || sm.id.startsWith('https:');
     const submodelElements = (sm.elements || []).map(mapSubmodelElement).filter(Boolean) as IDTASubmodelElement[];
-    return {
+    const fresh: IDTASubmodel = {
       modelType: 'Submodel',
       id: isStandardId ? sm.id : `https://aas-studio.local/submodels/${sm.id}`,
       idShort: sm.idShort,
@@ -255,6 +311,7 @@ export function buildAasEnvironment(
       description: sm.description ? [{ language: 'en', text: sm.description }] : undefined,
       ...(submodelElements.length ? { submodelElements } : {}),
     };
+    return sm.raw ? mergeRaw(sm.raw, fresh, sm, mapSubmodel(sm.raw), ['id', 'idShort', 'semanticId', 'description']) : fresh;
   });
 
   const submodelRefs: IDTAReference[] = mappedSubmodels.map((sm) => ({
@@ -277,7 +334,9 @@ export function buildAasEnvironment(
   };
 
   return {
-    assetAdministrationShells: [shell],
+    assetAdministrationShells: [shellRaw
+      ? mergeShell(shellRaw, shell, { idShort: aasIdShort, description: aasDescription, assetId: aasAssetId, assetKind })
+      : shell],
     ...(mappedSubmodels.length ? { submodels: mappedSubmodels } : {}),
   };
 }

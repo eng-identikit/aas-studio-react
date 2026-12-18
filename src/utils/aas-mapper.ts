@@ -16,7 +16,7 @@ import type {
   XsdValueType,
 } from '@/context/AASContext';
 
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 
 const ELEMENT_TYPES: ReadonlySet<string> = new Set<ElementType>([
   'Property',
@@ -111,6 +111,12 @@ function mapOperationVars(list: unknown): SubmodelElement[] | undefined {
   return els.length ? els.map(mapElement) : undefined;
 }
 
+/** Non-empty array of child elements (or wrapped Operation variables): children carry their own raw. */
+export const isElementArray = (v: unknown) =>
+  Array.isArray(v) && v.length > 0 && v.every((x: Json) => x?.modelType || (x?.value as Json)?.modelType);
+
+const withoutChildren = (json: Json): Json => Object.fromEntries(Object.entries(json).filter(([, v]) => !isElementArray(v)));
+
 export function mapElement(raw: unknown): SubmodelElement {
   const el = (raw ?? {}) as Json;
   const type = asElementType(el.modelType);
@@ -120,6 +126,7 @@ export function mapElement(raw: unknown): SubmodelElement {
     type,
     semanticId: extractSemanticId(el.semanticId),
     required: isRequired(qualifiers),
+    raw: withoutChildren(el),
   };
   const description = extractDescription(el.description);
   if (description) base.description = description;
@@ -202,6 +209,7 @@ export function mapSubmodel(raw: unknown): SubmodelTemplate {
     description: extractDescription(sm.description),
     category: 'Remote',
     elements: (Array.isArray(sm.submodelElements) ? sm.submodelElements : []).map(mapElement),
+    raw: withoutChildren(sm),
   };
 }
 
@@ -234,5 +242,6 @@ export function mapEnvironmentToModel(
     isImported: true,
     dirty: true,
     submodels: (Array.isArray(env.submodels) ? env.submodels : []).map(mapSubmodel),
+    raw: shell,
   };
 }
