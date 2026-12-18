@@ -405,6 +405,7 @@
     "errNotJson": "The file must be in JSON format",
     "errParse": "Error parsing the JSON",
     "errNoShell": "No assetAdministrationShell found in the JSON",
+    "firstShellOnly": "The file contains {{count}} shells: only the first one is imported.",
     "detected": "Entity detected: {{name}}",
     "submodelsFound": "Submodels found: {{count}}",
     "pdf": {

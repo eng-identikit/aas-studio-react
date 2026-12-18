@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import i18next from 'i18next';
 import {
   Autocomplete,
   Box,
@@ -32,7 +31,7 @@ import {
 } from '@mui/icons-material';
 import type { AASModel, AssetKind, SubmodelTemplate } from '@/context/AASContext';
 import { useApiManager } from '@/api/apiManger';
-import { mapElement } from '@/utils/aas-mapper';
+import { mapEnvironmentFile, type Json } from '@/utils/aas-mapper';
 import { registerTemplate } from '@/utils/template-registry';
 import { REGULATION_TEMPLATES } from '@/utils/regulation-templates';
 import {
@@ -64,30 +63,6 @@ interface AddEntityDialogProps {
   onImport: (model: AASModel) => void;
 }
 
-function parseAasJson(raw: unknown): AASModel {
-  const data = raw as any;
-  const shell = data.assetAdministrationShells?.[0];
-  if (!shell) throw new Error(i18next.t('addEntity.errNoShell'));
-
-  return {
-    id: shell.id || `imported-${Date.now()}`,
-    idShort: shell.idShort || 'Imported_AAS',
-    assetId: shell.assetInformation?.globalAssetId || '',
-    description: shell.description?.[0]?.text || '',
-    assetKind: (shell.assetInformation?.assetKind as AssetKind) || 'Instance',
-    versions: [],
-    isImported: true,
-    submodels: ((data.submodels || []) as any[]).map((sm): SubmodelTemplate => ({
-      id: sm.id,
-      idShort: sm.idShort,
-      semanticId: sm.semanticId?.keys?.[0]?.value || '',
-      description: sm.description?.[0]?.text || '',
-      category: 'Imported',
-      elements: ((sm.submodelElements || []) as any[]).map(mapElement),
-    })),
-  };
-}
-
 export default function AddEntityDialog({ open, onClose, onAdd, onImport }: AddEntityDialogProps) {
   const { t } = useTranslation();
   const api = useApiManager();
@@ -103,6 +78,7 @@ export default function AddEntityDialog({ open, onClose, onAdd, onImport }: AddE
   const [dragOver, setDragOver] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<AASModel | null>(null);
+  const [shellCount, setShellCount] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // pdf-extraction state
@@ -234,8 +210,10 @@ export default function AddEntityDialog({ open, onClose, onAdd, onImport }: AddE
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const parsed = JSON.parse(e.target?.result as string);
-        const model = parseAasJson(parsed);
+        const parsed = JSON.parse(e.target?.result as string) as Json;
+        const model = mapEnvironmentFile(parsed);
+        if (!model) throw new Error(t('addEntity.errNoShell'));
+        setShellCount((parsed.assetAdministrationShells as unknown[]).length);
         setImportPreview(model);
         setImportError(null);
       } catch (err) {
@@ -421,6 +399,11 @@ export default function AddEntityDialog({ open, onClose, onAdd, onImport }: AddE
                 <Typography variant="caption" color="text.secondary" display="block">
                   {t('addEntity.submodelsFound', { count: importPreview.submodels.length })}
                 </Typography>
+                {shellCount > 1 && (
+                  <Typography variant="caption" color="warning.main" display="block">
+                    {t('addEntity.firstShellOnly', { count: shellCount })}
+                  </Typography>
+                )}
               </Alert>
             )}
           </Stack>

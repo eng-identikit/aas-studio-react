@@ -298,14 +298,14 @@ export function buildAasEnvironment(
   /** The model's own AAS id: kept when it is a global id (urn:/http(s):), so a
    *  shell imported from a server is published back under the same id. */
   aasId?: string,
-  shellRaw?: Json
+  source?: Pick<AASModel, 'raw' | 'conceptDescriptions'>
 ): IDTAEnvironment {
   const mappedSubmodels: IDTASubmodel[] = submodels.map((sm) => {
     const isStandardId = sm.id.startsWith('urn:') || sm.id.startsWith('https:');
     const submodelElements = (sm.elements || []).map(mapSubmodelElement).filter(Boolean) as IDTASubmodelElement[];
     const fresh: IDTASubmodel = {
       modelType: 'Submodel',
-      id: isStandardId ? sm.id : `https://aas-studio.local/submodels/${sm.id}`,
+      id: isStandardId || sm.raw ? sm.id : `https://aas-studio.local/submodels/${sm.id}`,
       idShort: sm.idShort,
       semanticId: sm.semanticId ? buildReference(sm.semanticId) : undefined,
       description: sm.description ? [{ language: 'en', text: sm.description }] : undefined,
@@ -334,9 +334,10 @@ export function buildAasEnvironment(
   };
 
   return {
-    assetAdministrationShells: [shellRaw
-      ? mergeShell(shellRaw, shell, { idShort: aasIdShort, description: aasDescription, assetId: aasAssetId, assetKind })
+    assetAdministrationShells: [source?.raw
+      ? mergeShell(source.raw, shell, { idShort: aasIdShort, description: aasDescription, assetId: aasAssetId, assetKind })
       : shell],
     ...(mappedSubmodels.length ? { submodels: mappedSubmodels } : {}),
+    ...(source?.conceptDescriptions?.length ? { conceptDescriptions: source.conceptDescriptions } : {}),
   };
 }

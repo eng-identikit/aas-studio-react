@@ -928,14 +928,14 @@ export default function AASEditor() {
     }
   }, [aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind, submodels]);
 
-  // Publish target uses the model's global AAS id (pulled models carry it as "remote-<id>").
-  const buildPublishEnvironment = useCallback(() => buildAasEnvironment(
+  // Export and publish. Without raw, the shell id comes from the model id ("remote-<id>" when pulled).
+  const buildEnvironment = useCallback(() => buildAasEnvironment(
     aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels,
-    currentModel?.id?.replace(/^remote-/, ''),
-  ), [aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind, currentModel?.id, submodels]);
+    currentModel?.id?.replace(/^remote-/, ''), currentModel,
+  ), [aasIdShort, aasAssetId, aasDescription, currentModel, submodels]);
 
   const handleExport = useCallback(async () => {
-    const env = buildAasEnvironment(aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels);
+    const env = buildEnvironment();
     // Real AASX (OPC package), not a bare JSON dump.
     const blob = await buildAasxBlob(env);
     const url = URL.createObjectURL(blob);
@@ -944,7 +944,7 @@ export default function AASEditor() {
     a.download = `${aasIdShort || 'aas'}.aasx`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind, submodels]);
+  }, [aasIdShort, buildEnvironment]);
 
   // Register secondary menu handlers ONCE. handleValidateInline changes on every
   // edit; registering it directly re-set the DialogContext state on each keystroke
@@ -1502,7 +1502,7 @@ export default function AASEditor() {
       <PublishServerDialog
         open={showPublishDialog}
         onClose={() => setShowPublishDialog(false)}
-        buildEnvironment={buildPublishEnvironment}
+        buildEnvironment={buildEnvironment}
       />
 
 

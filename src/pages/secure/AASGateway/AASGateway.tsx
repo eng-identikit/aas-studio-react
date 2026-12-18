@@ -103,10 +103,7 @@ export default function AASGateway() {
       if (res.status !== 'Success' || !res.data?.shell) {
         throw new Error(res.message || t('gateway.errPull'));
       }
-      const model = mapEnvironmentToModel(
-        { shell: res.data.shell, submodels: res.data.submodels ?? [] },
-        { idPrefix: 'remote' },
-      );
+      const model = mapEnvironmentToModel(res.data, { idPrefix: 'remote' });
       importAas(model);
       const failed = res.data.failed?.length ?? 0;
       showSnackbar(

@@ -216,6 +216,7 @@ export function mapSubmodel(raw: unknown): SubmodelTemplate {
 export interface PulledEnvironment {
   shell: Json;
   submodels: unknown[];
+  conceptDescriptions?: unknown[];
 }
 
 /**
@@ -243,5 +244,16 @@ export function mapEnvironmentToModel(
     dirty: true,
     submodels: (Array.isArray(env.submodels) ? env.submodels : []).map(mapSubmodel),
     raw: shell,
+    conceptDescriptions: env.conceptDescriptions,
   };
+}
+
+/** AAS environment file → model of its first shell (id = shell id) with only the submodels it references. */
+export function mapEnvironmentFile(data: Json): AASModel | null {
+  const shell = (data.assetAdministrationShells as Json[] | undefined)?.[0];
+  if (!shell) return null;
+  const refs = ((shell.submodels ?? []) as Json[]).map((r) => (r.keys as Json[] | undefined)?.at(-1)?.value);
+  const submodels = ((data.submodels ?? []) as Json[]).filter((s) => refs.includes(s.id));
+  const model = mapEnvironmentToModel({ shell, submodels, conceptDescriptions: data.conceptDescriptions as unknown[] | undefined });
+  return { ...model, id: String(shell.id ?? model.id) };
 }

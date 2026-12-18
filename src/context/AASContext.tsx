@@ -71,6 +71,7 @@ export interface AASModel {
   dirty?: boolean;
   /** Original JSON from import; the builder writes back everything not edited. */
   raw?: Record<string, unknown>;
+  conceptDescriptions?: unknown[];
 }
 
 /** IDTA qualifier — `SMT/Cardinality` (One, ZeroToOne, …) drives `required`. */

@@ -315,7 +315,7 @@ export default function AddSubmodelDialog({ open, onClose, onAdd }: AddSubmodelD
     }
     if (tab === 'custom' && custom.idShort.trim()) {
       onAdd({
-        id: `custom-${Date.now()}`,
+        id: `urn:uuid:${crypto.randomUUID()}`,
         idShort: custom.idShort,
         semanticId: custom.semanticId || `urn:custom:${custom.idShort}:1:0`,
         description: custom.description,
