@@ -32,6 +32,7 @@ import {
   type Cardinality,
   type ElementTypeGroup,
 } from '@/utils/element-factory';
+import { isComplexReference } from '@/utils/aas-mapper';
 
 const XSD_TYPES: XsdValueType[] = [
   'xs:string', 'xs:int', 'xs:double', 'xs:float', 'xs:boolean', 'xs:date',
@@ -49,6 +50,8 @@ export interface ElementFormDialogProps {
   initial?: SubmodelElement;
   /** Parent is a SubmodelElementList: items must not carry an idShort (AASd-120). */
   isListItem?: boolean;
+  /** Raw JSON of the parent list (create mode): fixes the item type and valueType. */
+  listRaw?: Record<string, unknown>;
   onSave: (el: SubmodelElement) => void;
 }
 
@@ -109,18 +112,21 @@ function SubElementList({
 // ── Dialog ───────────────────────────────────────────────────────────────────
 
 export default function ElementFormDialog({
-  open, onClose, mode, initial, isListItem = false, onSave,
+  open, onClose, mode, initial, isListItem = false, listRaw, onSave,
 }: ElementFormDialogProps) {
   const { t } = useTranslation();
+  const listType = listRaw?.typeValueListElement as ElementType | undefined;
+  const itemType = isListItem && ELEMENT_TYPE_OPTIONS.some(o => o.type === listType) ? listType : undefined;
+  const itemValueType = itemType && (listRaw?.valueTypeListElement as XsdValueType | undefined);
   const [el, setEl] = useState<SubmodelElement>(() => createElement('Property'));
   const [cardinality, setCardinality] = useState<Cardinality | ''>('');
 
   useEffect(() => {
     if (!open) return;
-    const base = initial ? (JSON.parse(JSON.stringify(initial)) as SubmodelElement) : createElement('Property');
-    setEl(base);
+    const base = initial ? (JSON.parse(JSON.stringify(initial)) as SubmodelElement) : createElement(itemType ?? 'Property');
+    setEl(itemValueType && !initial ? { ...base, valueType: itemValueType } : base);
     setCardinality(initial ? cardinalityOf(initial) : '');
-  }, [open, initial]);
+  }, [open, initial, itemType, itemValueType]);
 
   const set = (patch: Partial<SubmodelElement>) => setEl(prev => ({ ...prev, ...patch }));
 
@@ -143,15 +149,20 @@ export default function ElementFormDialog({
 
   const handleSave = () => {
     const out: SubmodelElement = { ...el, idShort: isListItem ? '' : el.idShort.trim() };
-    // Cardinality → SMT qualifier + required flag.
-    const others = (out.qualifiers ?? []).filter(q => !/cardinality|multiplicity/i.test(q.type));
-    out.qualifiers = cardinality ? [...others, cardinalityQualifier(cardinality)] : (others.length ? others : undefined);
-    out.required = isRequiredCardinality(cardinality);
+    // Cardinality → SMT qualifier + required flag, only when changed (keeps imported qualifiers intact).
+    if (cardinality !== (initial ? cardinalityOf(initial) : '')) {
+      const others = (out.qualifiers ?? []).filter(q => !/cardinality|multiplicity/i.test(q.type));
+      out.qualifiers = cardinality ? [...others, cardinalityQualifier(cardinality)] : (others.length ? others : undefined);
+      out.required = isRequiredCardinality(cardinality);
+    }
     onSave(out);
     onClose();
   };
 
   const mlv = typeof el.value === 'object' && el.value !== null ? (el.value as Record<string, string>) : {};
+  const ro = (key: string) => isComplexReference(el.raw?.[key])
+    ? { helperText: t('editor.elementForm.refReadOnly'), slotProps: { input: { readOnly: true, sx: { fontFamily: 'monospace' } } } }
+    : {};
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: '88vh' } }}>
@@ -166,7 +177,7 @@ export default function ElementFormDialog({
       <DialogContent dividers>
         <Stack spacing={2} mt={0.5}>
           {/* Type (locked in edit mode: switching type would drop the payload) */}
-          <FormControl size="small" fullWidth disabled={mode === 'edit'}>
+          <FormControl size="small" fullWidth disabled={mode === 'edit' || !!itemType}>
             <InputLabel id="elf-type-label">{t('editor.elementForm.type')}</InputLabel>
             <Select
               labelId="elf-type-label"
@@ -206,6 +217,7 @@ export default function ElementFormDialog({
             onChange={(e) => set({ semanticId: e.target.value })}
             placeholder="0173-1#02-AAO677#002 / https://…"
             slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
+            {...ro('semanticId')}
           />
 
           <TextField
@@ -237,7 +249,7 @@ export default function ElementFormDialog({
           {/* ── Type-specific fields ── */}
           {el.type === 'Property' && (
             <Stack direction="row" spacing={1.5}>
-              <FormControl size="small" sx={{ width: 160 }}>
+              <FormControl size="small" sx={{ width: 160 }} disabled={!!itemValueType}>
                 <InputLabel id="elf-vt-label">{t('editor.elementForm.valueType')}</InputLabel>
                 <Select labelId="elf-vt-label" value={el.valueType ?? 'xs:string'} label={t('editor.elementForm.valueType')}
                   onChange={(e) => set({ valueType: e.target.value as XsdValueType })}
@@ -264,7 +276,7 @@ export default function ElementFormDialog({
 
           {el.type === 'Range' && (
             <Stack direction="row" spacing={1.5}>
-              <FormControl size="small" sx={{ width: 160 }}>
+              <FormControl size="small" sx={{ width: 160 }} disabled={!!itemValueType}>
                 <InputLabel id="elf-rvt-label">{t('editor.elementForm.valueType')}</InputLabel>
                 <Select labelId="elf-rvt-label" value={el.valueType ?? 'xs:double'} label={t('editor.elementForm.valueType')}
                   onChange={(e) => set({ valueType: e.target.value as XsdValueType })}
@@ -300,17 +312,17 @@ export default function ElementFormDialog({
               value={typeof el.value === 'string' ? el.value : ''}
               onChange={(e) => set({ value: e.target.value })}
               placeholder="urn:… / https://…"
-              slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} />
+              slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} {...ro('value')} />
           )}
 
           {(el.type === 'RelationshipElement' || el.type === 'AnnotatedRelationshipElement') && (
             <Stack spacing={1.5}>
               <TextField size="small" fullWidth required label="first" value={el.first ?? ''}
                 onChange={(e) => set({ first: e.target.value })}
-                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} />
+                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} {...ro('first')} />
               <TextField size="small" fullWidth required label="second" value={el.second ?? ''}
                 onChange={(e) => set({ second: e.target.value })}
-                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} />
+                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} {...ro('second')} />
               {el.type === 'AnnotatedRelationshipElement' && (
                 <SubElementList label={t('editor.elementForm.annotations')}
                   items={el.annotations ?? []}
@@ -359,7 +371,7 @@ export default function ElementFormDialog({
               <TextField size="small" fullWidth required label="observed" value={el.observed ?? ''}
                 onChange={(e) => set({ observed: e.target.value })}
                 placeholder={t('editor.elementForm.observedPlaceholder')}
-                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} />
+                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }} {...ro('observed')} />
               <Stack direction="row" spacing={1.5}>
                 <FormControl size="small" sx={{ flex: 1 }}>
                   <InputLabel id="elf-dir-label">direction</InputLabel>

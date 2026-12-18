@@ -69,7 +69,7 @@ import type { CommitStatus } from '@/hooks/useAASVersioning';
 import { buildAasEnvironment } from '@/utils/aas-builder';
 import { buildAasxBlob } from '@/utils/aasx-export';
 import { verifyWithLibrary } from '@/utils/aas-validation';
-import { mapElement } from '@/utils/aas-mapper';
+import { isComplexReference, mapElement } from '@/utils/aas-mapper';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type EditorView = 'list' | 'graph';
@@ -77,7 +77,7 @@ type EditorView = 'list' | 'graph';
 // Request to open the element form: create appends under `parentPath` ([] =
 // submodel root), edit replaces the element addressed by `path`.
 export type ElementFormRequest =
-  | { mode: 'create'; smId: string; parentPath: number[]; isListItem: boolean }
+  | { mode: 'create'; smId: string; parentPath: number[]; isListItem: boolean; listRaw?: Record<string, unknown> }
   | { mode: 'edit'; smId: string; path: number[]; initial: SubmodelElement; isListItem: boolean };
 
 // ═══════════════════════
@@ -279,7 +279,7 @@ function ChildRows({ smId, elIdx, children, path, parentType, parentValPath, err
                 })}
                 onAddChild={isContainer ? () => onOpenElementForm({
                   mode: 'create', smId, parentPath: fullPath,
-                  isListItem: ch.type === 'SubmodelElementList',
+                  isListItem: ch.type === 'SubmodelElementList', listRaw: ch.raw,
                 }) : undefined}
                 onDelete={() => onRequestDeleteElement(smId, fullPath, ch.idShort || ch.type)}
               />
@@ -492,7 +492,7 @@ const ElementRow = memo(function ElementRow({
           onEdit={() => onOpenElementForm({ mode: 'edit', smId, path: [ei], initial: el, isListItem: false })}
           onAddChild={isContainer ? () => onOpenElementForm({
             mode: 'create', smId, parentPath: [ei],
-            isListItem: el.type === 'SubmodelElementList',
+            isListItem: el.type === 'SubmodelElementList', listRaw: el.raw,
           }) : undefined}
           onDelete={() => onRequestDeleteElement(smId, [ei], el.idShort || el.type)}
         />
@@ -756,7 +756,8 @@ const SubmodelCard = memo(function SubmodelCard({
                   fullWidth
                   value={sm.id}
                   onChange={(e) => onUpdateSubmodel(sm.id, { id: e.target.value })}
-                  inputProps={{ 'aria-label': 'Submodel id (IRI)', style: { fontFamily: 'monospace', fontSize: 11 } }}
+                  helperText={sm.raw && t('editor.submodelIdReadOnly')}
+                  inputProps={{ 'aria-label': 'Submodel id (IRI)', readOnly: !!sm.raw, style: { fontFamily: 'monospace', fontSize: 11 } }}
                 />
               </Box>
             </Stack>
@@ -767,7 +768,8 @@ const SubmodelCard = memo(function SubmodelCard({
                 fullWidth
                 value={sm.semanticId}
                 onChange={(e) => onUpdateSubmodel(sm.id, { semanticId: e.target.value })}
-                inputProps={{ 'aria-label': 'Submodel semanticId', style: { fontFamily: 'monospace', fontSize: 11 } }}
+                helperText={isComplexReference(sm.raw?.semanticId) && t('editor.elementForm.refReadOnly')}
+                inputProps={{ 'aria-label': 'Submodel semanticId', readOnly: isComplexReference(sm.raw?.semanticId), style: { fontFamily: 'monospace', fontSize: 11 } }}
               />
             </Box>
             <Box>
@@ -1571,6 +1573,7 @@ export default function AASEditor() {
         mode={elementForm?.mode ?? 'create'}
         initial={elementForm?.mode === 'edit' ? elementForm.initial : undefined}
         isListItem={elementForm?.isListItem ?? false}
+        listRaw={elementForm?.mode === 'create' ? elementForm.listRaw : undefined}
         onSave={handleElementFormSave}
       />
 

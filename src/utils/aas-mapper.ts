@@ -48,6 +48,10 @@ export function extractSemanticId(semanticId: unknown): string {
   return keys?.[0]?.value ?? '';
 }
 
+/** A reference the editor's one-string field cannot rewrite without loss: shown read-only. */
+export const isComplexReference = (ref: unknown) =>
+  (ref as Json)?.type === 'ModelReference' || (((ref as Json)?.keys as unknown[] | undefined)?.length ?? 0) > 1;
+
 /** Collapse an AAS multi-language description array to a single string. */
 export function extractDescription(description: unknown): string {
   if (Array.isArray(description)) {

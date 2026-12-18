@@ -244,7 +244,9 @@
     "deleteElement": "Delete element",
     "deleteElementTitle": "Delete element",
     "deleteElementMessage": "Do you want to delete the element \"{{name}}\"? Any children will be deleted with it.",
+    "submodelIdReadOnly": "Imported submodel: the id identifies it on the server and cannot be changed.",
     "elementForm": {
+      "refReadOnly": "Model reference: kept as imported, not editable here.",
       "titleCreate": "New element",
       "titleEdit": "Edit {{name}}",
       "type": "Element type",

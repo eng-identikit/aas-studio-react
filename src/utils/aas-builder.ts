@@ -189,6 +189,7 @@ function buildElement(el: SubmodelElement): IDTASubmodelElement {
         ...base,
         modelType: 'SubmodelElementList',
         typeValueListElement: items[0]?.modelType ?? 'Property',
+        ...(items[0]?.modelType === 'Property' || items[0]?.modelType === 'Range' ? { valueTypeListElement: items[0].valueType } : {}),
         ...(items.length ? { value: items } : {}),
       };
     }
