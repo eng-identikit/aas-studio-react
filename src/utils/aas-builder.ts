@@ -1,5 +1,5 @@
 import { SubmodelTemplate, AssetKind, SubmodelElement, ElementQualifier, AASModel } from '@/context/AASContext';
-import { isElementArray, mapElement, mapEnvironmentToModel, mapSubmodel, type Json } from '@/utils/aas-mapper';
+import { fingerprint, isElementArray, mapElement, mapEnvironmentToModel, mapSubmodel, withoutChildren, type Json } from '@/utils/aas-mapper';
 
 export interface IDTAReference {
   type: string;
@@ -275,8 +275,8 @@ function buildElement(el: SubmodelElement): IDTASubmodelElement {
   }
 }
 
-/** Submodel references keep their original form and order: removed ones dropped, new ones appended. */
-function mergeShell(raw: Json, fresh: IDTAShell, now: Pick<AASModel, 'idShort' | 'description' | 'assetId' | 'assetKind'>): IDTAShell {
+/** Submodel references keep their original form and order: removed ones dropped (unless never loaded), new ones appended. */
+function mergeShell(raw: Json, fresh: IDTAShell, now: Pick<AASModel, 'idShort' | 'description' | 'assetId' | 'assetKind' | 'missingSubmodels'>): IDTAShell {
   const orig = mapEnvironmentToModel({ shell: raw, submodels: [] });
   const out = mergeRaw(raw, fresh, now, orig, ['idShort', 'description']) as unknown as Json;
   const info = (out.assetInformation ??= {}) as Json;
@@ -284,7 +284,7 @@ function mergeShell(raw: Json, fresh: IDTAShell, now: Pick<AASModel, 'idShort' |
   if (now.assetKind !== orig.assetKind) info.assetKind = fresh.assetInformation.assetKind;
   const rawRefs = (raw.submodels ?? []) as IDTAReference[];
   const rawIds = rawRefs.map((r) => r.keys.at(-1)?.value);
-  const ids = fresh.submodels?.map((r) => r.keys[0].value) ?? [];
+  const ids = [...(fresh.submodels?.map((r) => r.keys[0].value) ?? []), ...(now.missingSubmodels ?? [])];
   const refs = [...rawRefs.filter((_, i) => ids.includes(rawIds[i] ?? '')), ...(fresh.submodels ?? []).filter((r) => !rawIds.includes(r.keys[0].value))];
   if (refs.length) out.submodels = refs; else delete out.submodels;
   return out as unknown as IDTAShell;
@@ -299,7 +299,7 @@ export function buildAasEnvironment(
   /** The model's own AAS id: kept when it is a global id (urn:/http(s):), so a
    *  shell imported from a server is published back under the same id. */
   aasId?: string,
-  source?: Pick<AASModel, 'raw' | 'conceptDescriptions'>
+  source?: Pick<AASModel, 'raw' | 'conceptDescriptions' | 'missingSubmodels'>
 ): IDTAEnvironment {
   const mappedSubmodels: IDTASubmodel[] = submodels.map((sm) => {
     const isStandardId = sm.id.startsWith('urn:') || sm.id.startsWith('https:');
@@ -336,9 +336,73 @@ export function buildAasEnvironment(
 
   return {
     assetAdministrationShells: [source?.raw
-      ? mergeShell(source.raw, shell, { idShort: aasIdShort, description: aasDescription, assetId: aasAssetId, assetKind })
+      ? mergeShell(source.raw, shell, { idShort: aasIdShort, description: aasDescription, assetId: aasAssetId, assetKind, missingSubmodels: source.missingSubmodels })
       : shell],
     ...(mappedSubmodels.length ? { submodels: mappedSubmodels } : {}),
     ...(source?.conceptDescriptions?.length ? { conceptDescriptions: source.conceptDescriptions } : {}),
+  };
+}
+
+/** Imported values of the elements still in the model, mirroring its tree (null = added in Studio). */
+const baselineOf = (el: SubmodelElement): Json | null => el.raw?.modelType !== el.type ? null : {
+  ...el.raw,
+  ...(el.children && { value: el.children.map(baselineOf) }),
+  ...(el.statements && { statements: el.statements.map(baselineOf) }),
+  ...(el.annotations && { annotations: el.annotations.map(baselineOf) }),
+};
+
+export const serverKey = (url = '') => url.trim().replace(/\/+$/, '');
+
+/** What to publish where. A server the model is in sync with (syncedWith) gets only what changed since then
+ *  (new or different submodels, the shell if new or changed); any other server gets everything. Each sent
+ *  submodel carries its imported values, so the server keeps live values the user did not edit. */
+export function publishPlan(model: AASModel, env: IDTAEnvironment) {
+  const shell = env.assetAdministrationShells[0];
+  const built = model.submodels.map((sm, i) => ({ sm, b: env.submodels![i] }));
+  const changed = new Set(built.filter(({ sm, b }) => fingerprint(b) !== sm.importHash).map(({ b }) => b.id));
+  const shellChanged = !model.raw || fingerprint(shell) !== fingerprint(model.raw);
+  const baselines = new Map(built.filter(({ sm }) => sm.raw).map(({ sm, b }) => [b.id, { submodelElements: sm.elements.map(baselineOf) }]));
+  const forTarget = (target: string) => {
+    const synced = !!model.syncedWith && serverKey(target) === model.syncedWith;
+    const submodels = (env.submodels ?? []).filter((b) => !synced || changed.has(b.id));
+    return {
+      synced,
+      environment: { ...env, assetAdministrationShells: !synced || shellChanged ? [shell] : [], submodels },
+      baselines: Object.fromEntries(submodels.filter((b) => baselines.has(b.id)).map((b) => [b.id, baselines.get(b.id)])),
+    };
+  };
+  return { shell, total: model.submodels.length, syncedWith: model.syncedWith, forTarget };
+}
+
+export type PublishPlan = ReturnType<typeof publishPlan>;
+
+const KIDS = [['children', 'value'], ['statements', 'statements'], ['annotations', 'annotations'],
+  ['inputVariables', 'inputVariables'], ['outputVariables', 'outputVariables'], ['inoutputVariables', 'inoutputVariables']] as const;
+
+/** The element with raw taken from its built JSON `j` (same tree shape), children included. */
+function rebase(el: SubmodelElement, j: Json | undefined): SubmodelElement {
+  if (!j) return el;
+  const out: SubmodelElement = { ...el, raw: withoutChildren(j) };
+  for (const [k, jk] of KIDS) {
+    const kids = j[jk] as Json[] | undefined;
+    if (el[k]) out[k] = el[k]!.map((c, i) => rebase(c, k.endsWith('Variables') ? kids?.[i]?.value as Json : kids?.[i]));
+  }
+  return out;
+}
+
+/** After a fully successful publish, what was sent becomes the reference for the next publish to `target`.
+ *  `env` is the full build of `model`, `sent` the part of it that was published. */
+export function syncedAfterPublish(model: AASModel, env: IDTAEnvironment, sent: IDTAEnvironment, target: string): Partial<AASModel> {
+  const sentIds = new Set((sent.submodels ?? []).map((b) => b.id));
+  return {
+    syncedWith: serverKey(target),
+    ...(sent.assetAdministrationShells.length ? { raw: env.assetAdministrationShells[0] as unknown as Json } : {}),
+    submodels: model.submodels.map((sm, i) => {
+      const b = env.submodels![i];
+      if (!sentIds.has(b.id)) return sm;
+      const raw = b as unknown as Json;
+      return { ...sm, id: b.id, raw: withoutChildren(raw), importHash: fingerprint(raw),
+        elements: sm.elements.map((el, k) => rebase(el, b.submodelElements?.[k] as unknown as Json)) };
+    }),
   };
 }

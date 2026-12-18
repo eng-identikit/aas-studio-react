@@ -119,7 +119,23 @@ function mapOperationVars(list: unknown): SubmodelElement[] | undefined {
 export const isElementArray = (v: unknown) =>
   Array.isArray(v) && v.length > 0 && v.every((x: Json) => x?.modelType || (x?.value as Json)?.modelType);
 
-const withoutChildren = (json: Json): Json => Object.fromEntries(Object.entries(json).filter(([, v]) => !isElementArray(v)));
+export const withoutChildren = (json: Json): Json => Object.fromEntries(Object.entries(json).filter(([, v]) => !isElementArray(v)));
+
+/** Key-order-insensitive 53-bit hash (cyrb53) of a JSON value, to detect changes since import. */
+export function fingerprint(value: unknown): string {
+  const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Json)[k])])) : v;
+  const s = JSON.stringify(canon(value)) ?? '';
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
 
 export function mapElement(raw: unknown): SubmodelElement {
   const el = (raw ?? {}) as Json;
@@ -214,6 +230,7 @@ export function mapSubmodel(raw: unknown): SubmodelTemplate {
     category: 'Remote',
     elements: (Array.isArray(sm.submodelElements) ? sm.submodelElements : []).map(mapElement),
     raw: withoutChildren(sm),
+    importHash: fingerprint(sm),
   };
 }
 
@@ -228,6 +245,8 @@ export interface PulledEnvironment {
  * to load into the editor as a working copy. `idPrefix` namespaces the local id
  * so a pulled model doesn't collide with an existing one.
  */
+const refIds = (shell: Json) => ((shell.submodels ?? []) as Json[]).map((r) => String((r.keys as Json[] | undefined)?.at(-1)?.value));
+
 export function mapEnvironmentToModel(
   env: PulledEnvironment,
   opts: { idPrefix?: string } = {},
@@ -236,6 +255,8 @@ export function mapEnvironmentToModel(
   const assetInfo = (shell.assetInformation ?? {}) as Json;
   const shellId = String(shell.id ?? '');
   const localId = `${opts.idPrefix ?? 'remote'}-${shellId || shell.idShort || Date.now()}`;
+  const submodels = (Array.isArray(env.submodels) ? env.submodels : []).map(mapSubmodel);
+  const missing = refIds(shell).filter((id) => !submodels.some((s) => s.id === id));
 
   return {
     id: localId,
@@ -246,9 +267,10 @@ export function mapEnvironmentToModel(
     versions: [],
     isImported: true,
     dirty: true,
-    submodels: (Array.isArray(env.submodels) ? env.submodels : []).map(mapSubmodel),
+    submodels,
     raw: shell,
     conceptDescriptions: env.conceptDescriptions,
+    ...(missing.length ? { missingSubmodels: missing } : {}),
   };
 }
 
@@ -256,8 +278,8 @@ export function mapEnvironmentToModel(
 export function mapEnvironmentFile(data: Json): AASModel | null {
   const shell = (data.assetAdministrationShells as Json[] | undefined)?.[0];
   if (!shell) return null;
-  const refs = ((shell.submodels ?? []) as Json[]).map((r) => (r.keys as Json[] | undefined)?.at(-1)?.value);
-  const submodels = ((data.submodels ?? []) as Json[]).filter((s) => refs.includes(s.id));
+  const refs = refIds(shell);
+  const submodels = ((data.submodels ?? []) as Json[]).filter((s) => refs.includes(String(s.id)));
   const model = mapEnvironmentToModel({ shell, submodels, conceptDescriptions: data.conceptDescriptions as unknown[] | undefined });
   return { ...model, id: String(shell.id ?? model.id) };
 }

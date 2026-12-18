@@ -24,6 +24,7 @@ import {
 
 import { useAASRemote, type RemoteShellSummary, type RemoteSubmodel } from '@/hooks/useAASRemote';
 import { mapEnvironmentToModel } from '@/utils/aas-mapper';
+import { serverKey } from '@/utils/aas-builder';
 import { useAASContext } from '@/context/AASContext';
 import { useDialogContext } from '@/context/DialogContext';
 import { useCustomSnackbar } from '@/context/SnackbarContext';
@@ -103,7 +104,7 @@ export default function AASGateway() {
       if (res.status !== 'Success' || !res.data?.shell) {
         throw new Error(res.message || t('gateway.errPull'));
       }
-      const model = mapEnvironmentToModel(res.data, { idPrefix: 'remote' });
+      const model = { ...mapEnvironmentToModel(res.data, { idPrefix: 'remote' }), syncedWith: serverKey(conn.baseUrl) };
       importAas(model);
       const failed = res.data.failed?.length ?? 0;
       showSnackbar(

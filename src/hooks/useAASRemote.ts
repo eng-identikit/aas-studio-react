@@ -96,8 +96,8 @@ export const useAASRemote = () => {
    * With preserveValues, values the model leaves empty keep their live value.
    * statusCode 207 ⇒ partial success, 502 ⇒ nothing published (report in data.data).
    */
-  const push = (baseUrl: string, environment: unknown, auth?: RemoteAuth, preserveValues = true) =>
-    api.post<PushReport>(`${BASE}/push`, { baseUrl, auth, environment, preserveValues });
+  const push = (baseUrl: string, environment: unknown, auth?: RemoteAuth, preserveValues = true, baselines?: Record<string, unknown>) =>
+    api.post<PushReport>(`${BASE}/push`, { baseUrl, auth, environment, preserveValues, baselines });
 
   return { ping, listShells, listSubmodels, pull, defaults, push };
 };

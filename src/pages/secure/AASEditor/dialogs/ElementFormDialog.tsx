@@ -19,7 +19,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { AddRounded, CloseRounded, DeleteOutlineRounded, TuneRounded } from '@mui/icons-material';
+import { AddRounded, CloseRounded, DeleteOutlineRounded, TuneRounded, WarningAmberRounded } from '@mui/icons-material';
 
 import type { ElementType, SubmodelElement, XsdValueType } from '@/context/AASContext';
 import {
@@ -137,6 +137,7 @@ export default function ElementFormDialog({
   };
 
   const idShortInvalid = !isListItem && (!el.idShort.trim() || !ID_SHORT_RE.test(el.idShort.trim()));
+  const renamedFrom = typeof el.raw?.idShort === 'string' && el.raw.idShort !== el.idShort.trim() ? el.raw.idShort : null;
   const canSave = isListItem ? true : !idShortInvalid;
 
   const groups = useMemo(() => {
@@ -206,7 +207,12 @@ export default function ElementFormDialog({
               value={el.idShort}
               onChange={(e) => set({ idShort: e.target.value })}
               error={!!el.idShort && idShortInvalid}
-              helperText={el.idShort && idShortInvalid ? t('editor.elementForm.idShortInvalid') : ' '}
+              helperText={el.idShort && idShortInvalid ? t('editor.elementForm.idShortInvalid') : renamedFrom ? (
+                <Box component="span" sx={{ display: 'flex', gap: 0.5 }}>
+                  <WarningAmberRounded sx={{ fontSize: 15, color: 'warning.main' }} />
+                  {t('editor.elementForm.renamedWarning', { name: renamedFrom })}
+                </Box>
+              ) : ' '}
               slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
             />
           )}

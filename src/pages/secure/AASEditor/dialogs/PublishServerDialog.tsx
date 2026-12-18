@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -20,7 +21,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { CloseRounded, CloudUploadRounded, DnsRounded } from '@mui/icons-material';
+import { CloseRounded, CloudUploadRounded, DnsRounded, InfoOutlined, SyncRounded, WarningAmberRounded } from '@mui/icons-material';
 
 import {
   useAASRemote,
@@ -28,7 +29,7 @@ import {
   type RemoteAuth,
   type StudioServerDefaults,
 } from '@/hooks/useAASRemote';
-import type { IDTAEnvironment } from '@/utils/aas-builder';
+import type { IDTAEnvironment, PublishPlan } from '@/utils/aas-builder';
 
 // "git push" of AAS Studio: publishes the current model to a live IDTA Part 2
 // server — by default the AAS Studio Server of this deployment — through the
@@ -41,11 +42,13 @@ type AuthType = 'none' | 'bearer' | 'basic';
 interface PublishServerDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Built lazily so the dialog always publishes the current editor state. */
-  buildEnvironment: () => IDTAEnvironment;
+  /** Built once per opening (the model cannot change while the dialog is open). */
+  buildPlan: () => PublishPlan;
+  /** Called after a publish without failures, with what was sent. */
+  onPublished: (target: string, sent: IDTAEnvironment) => void;
 }
 
-export default function PublishServerDialog({ open, onClose, buildEnvironment }: PublishServerDialogProps) {
+export default function PublishServerDialog({ open, onClose, buildPlan, onPublished }: PublishServerDialogProps) {
   const { t } = useTranslation();
   const { defaults, push } = useAASRemote();
 
@@ -60,10 +63,14 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
   const [report, setReport] = useState<PushReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const plan = useMemo(() => (open ? buildPlan() : null), [open, buildPlan]);
+
   useEffect(() => {
     if (!open) return;
     setReport(null);
     setError(null);
+    // The server the model is in sync with first: publishing there sends only the changes.
+    if (plan?.syncedWith) setBaseUrl(plan.syncedWith);
     let cancelled = false;
     defaults().then(res => {
       if (cancelled) return;
@@ -75,9 +82,11 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const env = open ? buildEnvironment() : null;
-  const shell = env?.assetAdministrationShells?.[0];
-  const submodelCount = env?.submodels?.length ?? 0;
+  const payload = useMemo(() => plan?.forTarget(baseUrl), [plan, baseUrl]);
+  const shell = plan?.shell;
+  const changed = payload?.environment.submodels.length ?? 0;
+  const shellSent = !!payload?.environment.assetAdministrationShells.length;
+  const nothingChanged = !!payload && changed === 0 && !shellSent;
   const isStudioTarget = Boolean(studio && baseUrl.trim() === studio.baseUrl);
 
   const buildAuth = (): RemoteAuth => {
@@ -88,12 +97,12 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
 
   const handlePublish = async () => {
     const target = baseUrl.trim();
-    if (!target || !env) return;
+    if (!target || !payload) return;
     setPublishing(true);
     setError(null);
     setReport(null);
     try {
-      const res = await push(target, buildEnvironment(), buildAuth(), preserveValues);
+      const res = await push(target, payload.environment, buildAuth(), preserveValues, payload.baselines);
       // 200/207 → report in data; 502 → nothing published, report in data.data
       const body = res.statusCode === 502
         ? (res.data as unknown as { data?: PushReport } | null)?.data ?? null
@@ -101,6 +110,7 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
       if (body && Array.isArray(body.failed)) {
         setReport(body);
         localStorage.setItem(LAST_TARGET_KEY, target);
+        if (body.failed.length === 0) onPublished(target, payload.environment);
       } else {
         setError(res.message || t('publish.errPublish'));
       }
@@ -134,11 +144,30 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Box sx={{ px: 2, py: 1.5, borderRadius: 2, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
           <Typography variant="body2" fontWeight={700}>
-            {t('publish.summary', { shell: shell?.idShort || '—', count: submodelCount })}
+            {t('publish.summary', { shell: shell?.idShort || '—', changed, count: plan?.total ?? 0 })}
           </Typography>
           <Typography variant="caption" color="text.secondary" fontFamily="monospace" noWrap component="div">
             {shell?.id}
           </Typography>
+          {(shellSent || changed > 0) && (
+            <Stack direction="row" flexWrap="wrap" gap={0.5} mt={1} aria-label={t('publish.sentListLabel')}>
+              {shellSent && <Chip size="small" color="primary" variant="outlined" label={t('publish.shellChip')} />}
+              {payload?.environment.submodels.map(s => (
+                <Chip key={s.id} size="small" variant="outlined" label={s.idShort} sx={{ fontFamily: 'monospace' }} />
+              ))}
+            </Stack>
+          )}
+          {payload && (
+            <Stack direction="row" spacing={0.75} alignItems="flex-start" mt={1}>
+              {payload.synced
+                ? <SyncRounded sx={{ fontSize: 15, mt: '2px', color: 'success.main' }} />
+                : <InfoOutlined sx={{ fontSize: 15, mt: '2px', color: 'info.main' }} />}
+              <Typography variant="caption" color="text.secondary">
+                {payload.synced ? t('publish.synced') : t('publish.notSynced')}
+                {changed > 0 && ` ${t('publish.replaces')}`}
+              </Typography>
+            </Stack>
+          )}
         </Box>
 
         <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -191,11 +220,13 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
             control={<Switch checked={preserveValues} onChange={(e) => setPreserveValues(e.target.checked)} />}
             label={<Typography variant="body2">{t('publish.preserveValues')}</Typography>}
           />
-          <Typography variant="caption" color="text.secondary" component="div" sx={{ ml: 6 }}>
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ ml: 6, display: 'flex', gap: 0.5 }}>
+            {!preserveValues && <WarningAmberRounded sx={{ fontSize: 15, mt: '1px', color: 'warning.main' }} />}
             {preserveValues ? t('publish.preserveValuesHint') : t('publish.overwriteValuesHint')}
           </Typography>
         </Box>
 
+        {nothingChanged && !report && <Alert severity="info">{t('publish.nothingChanged')}</Alert>}
         {error && <Alert severity="error">{error}</Alert>}
 
         {report && (
@@ -229,7 +260,7 @@ export default function PublishServerDialog({ open, onClose, buildEnvironment }:
           onClick={handlePublish}
           variant="contained"
           size="small"
-          disabled={!baseUrl.trim() || !shell || publishing}
+          disabled={!baseUrl.trim() || !shell || publishing || nothingChanged}
           startIcon={publishing ? <CircularProgress size={14} color="inherit" /> : <CloudUploadRounded />}
         >
           {publishing ? t('publish.publishing') : t('publish.publish')}

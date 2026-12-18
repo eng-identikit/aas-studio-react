@@ -1,6 +1,7 @@
 import { memo, useState, useCallback, useEffect, useRef, KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -66,7 +67,7 @@ import ConfirmExportDialog from './dialogs/ConfirmExportDialog';
 import PublishServerDialog from './dialogs/PublishServerDialog';
 import ElementFormDialog from './dialogs/ElementFormDialog';
 import type { CommitStatus } from '@/hooks/useAASVersioning';
-import { buildAasEnvironment } from '@/utils/aas-builder';
+import { buildAasEnvironment, publishPlan, syncedAfterPublish, type IDTAEnvironment } from '@/utils/aas-builder';
 import { buildAasxBlob } from '@/utils/aasx-export';
 import { verifyWithLibrary } from '@/utils/aas-validation';
 import { isComplexReference, mapElement } from '@/utils/aas-mapper';
@@ -862,6 +863,10 @@ export default function AASEditor() {
   const openElementForm = useCallback((req: ElementFormRequest) => setElementForm(req), []);
   const requestDeleteElement = useCallback((smId: string, path: number[], name: string) =>
     setElementToDelete({ smId, path, name }), []);
+  const deleteParent = elementToDelete && elementToDelete.path.length > 1
+    ? elementToDelete.path.slice(1, -1).reduce<SubmodelElement | undefined>((e, i) => e?.children?.[i],
+      submodels.find(s => s.id === elementToDelete.smId)?.elements[elementToDelete.path[0]])
+    : undefined;
 
   const handleElementFormSave = useCallback((el: SubmodelElement) => {
     if (!elementForm) return;
@@ -898,13 +903,17 @@ export default function AASEditor() {
 
   const versionDocumentId = currentModel?.documentId ?? null;
 
+  // Export, publish and validation. Without raw, the shell id comes from the model id ("remote-<id>" when pulled).
+  const buildEnvironment = useCallback(() => buildAasEnvironment(
+    aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels,
+    currentModel?.id?.replace(/^remote-/, ''), currentModel,
+  ), [aasIdShort, aasAssetId, aasDescription, currentModel, submodels]);
+
   const handleValidateInline = useCallback(() => {
     // Authoring-intent checks (required, valueType, idShort format, duplicates)
     // plus the official IDTA metamodel verification from aas-core.
     const custom = validateAAS({ idShort: aasIdShort, assetId: aasAssetId }, submodels);
-    const libErrors = verifyWithLibrary(
-      aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels
-    );
+    const libErrors = verifyWithLibrary(buildEnvironment(), submodels);
     const seen = new Set(custom.errors.map(f => `${f.path}|${f.msg}`));
     const errors = [...custom.errors];
     for (const f of libErrors) {
@@ -928,13 +937,11 @@ export default function AASEditor() {
         return next;
       });
     }
-  }, [aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind, submodels]);
+  }, [aasIdShort, aasAssetId, submodels, buildEnvironment]);
 
-  // Export and publish. Without raw, the shell id comes from the model id ("remote-<id>" when pulled).
-  const buildEnvironment = useCallback(() => buildAasEnvironment(
-    aasIdShort, aasAssetId, aasDescription, currentModel?.assetKind ?? 'Instance', submodels,
-    currentModel?.id?.replace(/^remote-/, ''), currentModel,
-  ), [aasIdShort, aasAssetId, aasDescription, currentModel, submodels]);
+  const buildPublishPlan = useCallback(() => publishPlan(currentModel, buildEnvironment()), [currentModel, buildEnvironment]);
+  const handlePublished = useCallback((target: string, sent: IDTAEnvironment) =>
+    updateCurrentModel(syncedAfterPublish(currentModel, buildEnvironment(), sent, target)), [currentModel, buildEnvironment, updateCurrentModel]);
 
   const handleExport = useCallback(async () => {
     const env = buildEnvironment();
@@ -1504,7 +1511,8 @@ export default function AASEditor() {
       <PublishServerDialog
         open={showPublishDialog}
         onClose={() => setShowPublishDialog(false)}
-        buildEnvironment={buildEnvironment}
+        buildPlan={buildPublishPlan}
+        onPublished={handlePublished}
       />
 
 
@@ -1590,6 +1598,9 @@ export default function AASEditor() {
           <DialogContentText>
             {t('editor.deleteElementMessage', { name: elementToDelete?.name ?? '' })}
           </DialogContentText>
+          {deleteParent?.type === 'SubmodelElementList' && deleteParent.raw && (
+            <Alert severity="warning" sx={{ mt: 2 }}>{t('editor.deleteListItemWarning')}</Alert>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setElementToDelete(null)}>{t('common.buttons.cancel')}</Button>

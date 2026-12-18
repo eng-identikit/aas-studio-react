@@ -76,6 +76,10 @@ export interface AASModel {
   /** Original JSON from import; the builder writes back everything not edited. */
   raw?: Record<string, unknown>;
   conceptDescriptions?: unknown[];
+  /** Server (normalized base URL) whose state raw/importHash reflect: publishing there sends only changes. */
+  syncedWith?: string;
+  /** Shell submodel references whose submodel was not loaded at import: kept on export and publish. */
+  missingSubmodels?: string[];
 }
 
 /** IDTA qualifier — `SMT/Cardinality` (One, ZeroToOne, …) drives `required`. */
@@ -130,6 +134,8 @@ export interface SubmodelTemplate {
   elements: SubmodelElement[];
   /** Original JSON from import, without submodelElements. */
   raw?: Record<string, unknown>;
+  /** fingerprint() of the imported submodel: publish sends it only when the build differs. */
+  importHash?: string;
 }
 
 export interface ValidationFinding {
@@ -262,7 +268,7 @@ export const SM_CATALOG: SubmodelTemplate[] = [
 // API → MODEL MAPPER
 // ═══════════════════════════════════
 
-const SNAPSHOT_KEYS = ['submodels', 'idShort', 'assetId', 'description', 'assetKind', 'raw', 'conceptDescriptions'] as const;
+const SNAPSHOT_KEYS = ['submodels', 'idShort', 'assetId', 'description', 'assetKind', 'raw', 'conceptDescriptions', 'syncedWith', 'missingSubmodels'] as const;
 
 /** Model fields a commit snapshot carries. Older snapshots lack some: callers fall back. */
 export const snapshotOf = (src: unknown): Partial<AASModel> => {

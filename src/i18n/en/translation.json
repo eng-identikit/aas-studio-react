@@ -232,6 +232,7 @@
     "open": "Open existing"
   },
   "editor": {
+    "deleteListItemWarning": "This item belongs to an imported list. On the next publish the list is sent as it is in Studio, without keeping the server's live values for it.",
     "storageFull": "Working copy not saved in this browser (storage full). Commit now to keep your changes.",
     "valuePlaceholder": "value ({{type}})…",
     "childValuePlaceholder": "value…",
@@ -254,6 +255,7 @@
     "deleteElementMessage": "Do you want to delete the element \"{{name}}\"? Any children will be deleted with it.",
     "submodelIdReadOnly": "Imported submodel: the id identifies it on the server and cannot be changed.",
     "elementForm": {
+      "renamedWarning": "Renamed from “{{name}}”: data feeds writing to the old name (e.g. aas-updater) will no longer reach this element.",
       "refReadOnly": "Model reference: kept as imported, not editable here.",
       "titleCreate": "New element",
       "titleEdit": "Edit {{name}}",
@@ -383,14 +385,20 @@
     "message": "Do you really want to export the current model? The file will be downloaded to your device."
   },
   "publish": {
+    "replaces": "Each submodel sent replaces the server's copy, so elements added on the server in the meantime are removed from it.",
+    "notSynced": "This server is not the one the model was imported from or last published to: the whole model is sent.",
+    "synced": "In sync with this server: only changes since the last import or publish are sent.",
+    "sentListLabel": "Will be published",
+    "shellChip": "Shell",
     "title": "Publish to AAS server",
     "subtitle": "IDTA 01002-3-0 Part 2 · shell, submodels, concept descriptions",
-    "summary": "Shell {{shell}} · {{count}} submodels",
+    "summary_one": "Shell {{shell}} · {{changed}} of {{count}} submodel to publish",
+    "summary_other": "Shell {{shell}} · {{changed}} of {{count}} submodels to publish",
     "targetLabel": "Target server URL",
     "studioServerHint": "AAS Studio Server of this installation — clients reach it at {{url}}",
     "useStudioServer": "AAS Studio Server",
     "preserveValues": "Keep live values on the server",
-    "preserveValuesHint": "Elements already on the server keep their current value (e.g. written by aas-updater); only new elements take the value from the model.",
+    "preserveValuesHint": "Values you did not edit keep their current value on the server (e.g. written by aas-updater); edited values and new elements are published.",
     "overwriteValuesHint": "Every value is replaced with the one in the model, including values written at runtime.",
     "publish": "Publish",
     "publishing": "Publishing…",
@@ -400,6 +408,7 @@
     "resultFailed": "Nothing was published",
     "valuesKept_one": "{{count}} live value kept",
     "valuesKept_other": "{{count}} live values kept",
+    "nothingChanged": "Nothing changed since the import: there is nothing to publish.",
     "errPublish": "Publish failed"
   },
   "addEntity": {

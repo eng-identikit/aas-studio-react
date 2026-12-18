@@ -1,7 +1,7 @@
 import * as AasJsonization from '@aas-core-works/aas-core3.1-typescript/jsonization';
 import * as AasVerification from '@aas-core-works/aas-core3.1-typescript/verification';
-import { ValidationFinding, SubmodelTemplate, SubmodelElement, AssetKind } from '@/context/AASContext';
-import { buildAasEnvironment } from '@/utils/aas-builder';
+import { ValidationFinding, SubmodelTemplate, SubmodelElement } from '@/context/AASContext';
+import type { IDTAEnvironment } from '@/utils/aas-builder';
 
 // aas-core path segment: PropertySegment ({ name }) or IndexSegment ({ index }).
 type Seg = { name?: string; index?: number };
@@ -84,17 +84,10 @@ function mapPath(segments: Seg[], submodels: SubmodelTemplate[]): string {
   return path;
 }
 
-// Run IDTA aas-core3.1 metamodel verification on the built env, returning findings
-// in the editor's ValidationFinding shape.
-export function verifyWithLibrary(
-  aasIdShort: string,
-  aasAssetId: string,
-  aasDescription: string,
-  assetKind: AssetKind,
-  submodels: SubmodelTemplate[]
-): ValidationFinding[] {
+// Run IDTA aas-core3.1 metamodel verification on the built env (the one export and publish
+// send), returning findings in the editor's ValidationFinding shape.
+export function verifyWithLibrary(env: IDTAEnvironment, submodels: SubmodelTemplate[]): ValidationFinding[] {
   try {
-    const env = buildAasEnvironment(aasIdShort, aasAssetId, aasDescription, assetKind, submodels);
     // Drop undefined keys: aas-core reads a present-but-undefined key as an invalid
     // value and fails deserialization. JSON round-trip = what a serialized file looks like.
     const clean = JSON.parse(JSON.stringify(env));
